@@ -1,20 +1,9 @@
-/* Emoji party v1.4
-   Animated fake terminal takeover + dancing emojis + generated music.
-   No external libraries, images, fonts or audio files.
-
-   Diagnostics:
-     window.emojiParty.getAudioStatus()
-
-   Stop everything:
-     window.emojiParty.stop()
-*/
-
+/* Emoji party v1.5  RFE*/
 (function () {
   "use strict";
 
   const settings = {
-    message: "YOU'VE BEEN\nHACKED.",
-
+    message: "YOU'VE BEEN\nHACKED.", // Replace with your message. \n = new line.
     punchlines: [
       "Your productivity has left the chat.",
       "Your mouse has joined the dance floor.",
@@ -22,32 +11,32 @@
       "Your browser is a nightclub now.",
       "Recovery code: CTRL + ALT + DANCE."
     ],
-
     emojis: ["🕺", "💃", "🥳", "😎", "🎉", "🎶", "✨", "🔥"],
+    meltDelay: 650,       // Show the original page briefly before melting it.
+    meltDuration: 2600,   // Duration of the falling/stretching effect, in ms.
+    meltStagger: 450,     // Time spread between different page sections.
+    meltMaxPieces: 28,    // Limit for performance on large pages.
     count: 64,
     bpm: 124,
-    volume: 0.18,
+    volume: 0.18, // 0 (silent) to 1.
     music: true,
-    debug: false
+    debug: true // Console diagnostics only. Set false to suppress messages.
   };
 
-  // Replace any previous instance.
-  if (
-    window.emojiParty &&
-    typeof window.emojiParty.stop === "function"
-  ) {
+  // Loading this file again replaces its previous instance.
+  if (window.emojiParty && typeof window.emojiParty.stop === "function") {
     window.emojiParty.stop();
   }
 
   let host, musicButton, musicStatus;
-  let frame = 0;
-  let audio, source;
-  let audioDeadline = 0;
-  let stopped = false;
+  let frame = 0, audio, source, audioDeadline = 0, stopped = false;
+  let introFrame = 0, partyStarted = false;
+  const meltAnimations = [];
+  let restorePage = function () {};
   let animateMessage = function () {};
 
-  const audioReport = {
-    version: "1.4",
+  let audioReport = {
+    version: "1.5",
     phase: "not-attempted",
     reason: "Startup has not run yet.",
     lastContextState: null,
@@ -65,6 +54,7 @@
 
   window.emojiParty = api;
 
+  // Reading diagnostics never starts, resumes or otherwise changes audio.
   function getAudioStatus() {
     return Object.assign({}, audioReport, {
       contextOpen: !!audio,
@@ -84,39 +74,24 @@
       audioReport.sampleRate = audio.sampleRate;
     }
 
-    audioReport.errorName = error
-      ? String(error.name || "Error")
-      : null;
-
-    audioReport.errorMessage = error
-      ? String(error.message || error)
-      : null;
+    audioReport.errorName = error ? String(error.name || "Error") : null;
+    audioReport.errorMessage = error ? String(error.message || error) : null;
 
     updateMusicControls();
 
     if (settings.debug && window.console && window.console.info) {
-      window.console.info("[emojiParty v1.4]", getAudioStatus());
+      window.console.info("[emojiParty v1.5]", getAudioStatus());
     }
   }
 
   function updateMusicControls() {
     if (!musicButton) return;
 
-    const supported = !!(
-      window.AudioContext || window.webkitAudioContext
-    );
-
-    const playing = (
-      !!audio &&
-      audio.state === "running" &&
-      !!source
-    );
+    const supported = !!(window.AudioContext || window.webkitAudioContext);
+    const playing = !!audio && audio.state === "running" && !!source;
 
     musicButton.disabled = !settings.music || !supported;
-    musicButton.textContent = playing
-      ? "■ Stop music"
-      : "▶ Play music";
-
+    musicButton.textContent = playing ? "■ Stop music" : "▶ Play music";
     musicButton.style.opacity = musicButton.disabled ? "0.55" : "1";
 
     let text = "Click Play music to start sound.";
@@ -155,9 +130,351 @@
     return node;
   }
 
+  // Temporarily lock the page without moving or copying its DOM nodes.
+  function lockPage() {
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const previousFocus = document.activeElement;
+    const oldInert = body.getAttribute("inert");
+    const hasInert = "inert" in body;
+    const changed = [];
+
+    let restored = false;
+
+    function set(node, property, value) {
+      const before = node.style.getPropertyValue(property);
+      const priority = node.style.getPropertyPriority(property);
+
+      node.style.setProperty(property, value, "important");
+
+      changed.push({
+        node: node,
+        property: property,
+        before: before,
+        priority: priority,
+        applied: node.style.getPropertyValue(property)
+      });
+    }
+
+    function undo(record) {
+      const style = record.node.style;
+
+      // Do not overwrite a newer change made by the website itself.
+      if (
+        style.getPropertyValue(record.property) !== record.applied ||
+        style.getPropertyPriority(record.property) !== "important"
+      ) {
+        return;
+      }
+
+      if (record.before) {
+        style.setProperty(
+          record.property,
+          record.before,
+          record.priority
+        );
+      } else {
+        style.removeProperty(record.property);
+      }
+    }
+
+    restorePage = function () {
+      if (restored) return;
+      restored = true;
+
+      changed.slice().reverse().forEach(function (record) {
+        if (record.property !== "scroll-behavior") {
+          undo(record);
+        }
+      });
+
+      if (hasInert && body.getAttribute("inert") === "") {
+        if (oldInert === null) {
+          body.removeAttribute("inert");
+        } else {
+          body.setAttribute("inert", oldInert);
+        }
+      }
+
+      if (
+        previousFocus &&
+        previousFocus.isConnected &&
+        typeof previousFocus.focus === "function"
+      ) {
+        try {
+          previousFocus.focus({ preventScroll: true });
+        } catch (e) {}
+      }
+
+      window.scrollTo(scrollX, scrollY);
+
+      changed.forEach(function (record) {
+        if (record.property === "scroll-behavior") {
+          undo(record);
+        }
+      });
+    };
+
+    set(html, "scroll-behavior", "auto");
+
+    if (window.CSS && CSS.supports("scrollbar-gutter", "stable")) {
+      set(html, "scrollbar-gutter", "stable");
+    }
+
+    [html, body].forEach(function (node) {
+      set(node, "overflow-x", "hidden");
+      set(node, "overflow-y", "hidden");
+    });
+
+    if (hasInert) {
+      body.inert = true;
+    }
+  }
+
+  // Pick separate visible layout blocks: never animate a parent and its child.
+  function meltTargets() {
+    const width = innerWidth;
+    const height = innerHeight;
+    const maxPieces = Math.max(1, Math.min(60, settings.meltMaxPieces));
+
+    const ignored = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|SOURCE|TRACK)$/;
+    const leaves = /^(IMG|SVG|CANVAS|VIDEO|AUDIO|IFRAME|INPUT|TEXTAREA|SELECT)$/;
+
+    const result = [];
+    let examined = 0;
+
+    function visit(node, depth) {
+      if (
+        examined++ > 220 ||
+        result.length >= maxPieces ||
+        node === host ||
+        ignored.test(node.tagName || "")
+      ) {
+        return;
+      }
+
+      const style = getComputedStyle(node);
+
+      if (style.display === "none" || style.visibility === "hidden") {
+        return;
+      }
+
+      const rect = node.getBoundingClientRect();
+
+      const visible =
+        rect.width > 2 &&
+        rect.height > 2 &&
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < height &&
+        rect.left < width;
+
+      const children = Array.from(node.children).filter(function (child) {
+        return !ignored.test(child.tagName || "");
+      });
+
+      const ownText = Array.from(node.childNodes).some(function (child) {
+        return child.nodeType === 3 && child.textContent.trim().length > 0;
+      });
+
+      const large = rect.width * rect.height > width * height * 0.18;
+
+      const split =
+        depth < 4 &&
+        !leaves.test(node.tagName || "") &&
+        !ownText &&
+        children.length > 0 &&
+        children.length <= 24 &&
+        result.length + children.length <= maxPieces &&
+        (
+          large ||
+          style.display === "contents" ||
+          rect.width < 2 ||
+          rect.height < 2
+        );
+
+      if (split) {
+        const before = result.length;
+
+        children.forEach(function (child) {
+          visit(child, depth + 1);
+        });
+
+        if (result.length > before) {
+          return;
+        }
+      }
+
+      if (
+        visible &&
+        typeof node.animate === "function" &&
+        style.display !== "contents"
+      ) {
+        result.push({
+          node: node,
+          rect: rect,
+          transform: style.transform === "none" ? "" : style.transform,
+          topOrigin:
+            style.transform === "none" &&
+            (!style.rotate || style.rotate === "none") &&
+            (!style.scale || style.scale === "none"),
+          filter: style.filter === "none" ? "" : style.filter,
+          opacity: Number.isFinite(parseFloat(style.opacity))
+            ? parseFloat(style.opacity)
+            : 1
+        });
+      }
+    }
+
+    Array.from(document.body.children).forEach(function (node) {
+      visit(node, 0);
+    });
+
+    return result;
+  }
+
+  function meltPage(curtain, reducedMotion, reveal) {
+    let began = null;
+    let meltBegan = null;
+    let total = 0;
+
+    function finish() {
+      if (stopped) return;
+
+      curtain.style.opacity = "1";
+      reveal();
+    }
+
+    function tick(time) {
+      if (stopped) return;
+
+      if (began === null) {
+        began = time;
+      }
+
+      if (!reducedMotion && time - began < settings.meltDelay) {
+        introFrame = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (meltBegan === null) {
+        meltBegan = time;
+
+        try {
+          lockPage();
+
+          if (
+            reducedMotion ||
+            typeof document.body.animate !== "function"
+          ) {
+            finish();
+            return;
+          }
+
+          const pieces = meltTargets();
+
+          pieces.forEach(function (piece) {
+            const rect = piece.rect;
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const delay = Math.random() * settings.meltStagger;
+
+            const duration =
+              settings.meltDuration * (0.85 + Math.random() * 0.15);
+
+            const drop =
+              innerHeight +
+              rect.height * 2 +
+              Math.max(0, -rect.top) +
+              180;
+
+            const base = piece.transform;
+            const filter = piece.filter;
+            const canBlur = !/url\(/i.test(filter);
+
+            function pose(y, xScale, yScale, skew, blur, opacity, offset) {
+              const pose = {
+                offset: offset,
+                transform:
+                  "translate3d(" + side * y * 0.025 + "px," + y + "px,0) " +
+                  "skewX(" + side * skew + "deg) " +
+                  "scale(" + xScale + "," + yScale + ") " +
+                  base,
+                opacity: piece.opacity * opacity
+              };
+
+              // Stretch downward; keep the original origin on transformed elements.
+              if (piece.topOrigin) {
+                pose.transformOrigin = "50% 0%";
+              }
+
+              if (canBlur) {
+                pose.filter =
+                  (filter ? filter + " " : "") +
+                  "blur(" + blur + "px)";
+              }
+
+              return pose;
+            }
+
+            try {
+              const animation = piece.node.animate(
+                [
+                  pose(0, 1, 1, 0, 0, 1, 0),
+                  pose(10, 0.995, 1.04, 0.7, 0.2, 1, 0.18),
+                  pose(70, 0.96, 1.3, 3, 0.7, 0.98, 0.43),
+                  pose(innerHeight * 0.48, 0.87, 1.85, 7, 2, 0.8, 0.72),
+                  pose(drop, 0.72, 2.8, 11, 4, 0, 1)
+                ],
+                {
+                  duration: duration,
+                  delay: delay,
+                  easing: "cubic-bezier(.42,0,.8,.55)",
+                  fill: "forwards"
+                }
+              );
+
+              meltAnimations.push(animation);
+              total = Math.max(total, duration + delay + 70);
+            } catch (e) {
+              // A special page element may not be animatable.
+            }
+          });
+
+          if (!total) {
+            finish();
+            return;
+          }
+        } catch (error) {
+          if (settings.debug && window.console) {
+            console.warn("[emojiParty v1.5] Melt fallback:", error);
+          }
+
+          finish();
+          return;
+        }
+      }
+
+      const progress = Math.min(1, (time - meltBegan) / total);
+
+      // Clear any remaining container backgrounds only near the end.
+      curtain.style.opacity = String(
+        Math.max(0, (progress - 0.78) / 0.22)
+      );
+
+      if (progress >= 1) {
+        finish();
+      } else {
+        introFrame = requestAnimationFrame(tick);
+      }
+    }
+
+    introFrame = requestAnimationFrame(tick);
+  }
+
   function makeHackedMessage(root, reducedMotion) {
-    const mono =
-      'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+    const mono = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
     const stage = element("div", root, {
       position: "absolute",
@@ -182,7 +499,7 @@
       border: "1px solid #78ff99",
       borderRadius: "4px",
       color: "#a5ffba",
-      backgroundColor: "rgba(3, 12, 8, .35)",
+      backgroundColor: "rgba(3, 12, 8, .96)",
       backgroundImage:
         "repeating-linear-gradient(0deg, " +
         "rgba(120,255,153,.035) 0px, " +
@@ -247,6 +564,7 @@
       transformOrigin: "50% 50%"
     }, "UNAUTHORIZED\nDANCE MOVES");
 
+    // Keep the accessible heading stable while its visual text is scrambled.
     title.setAttribute("aria-label", String(settings.message));
 
     const caption = element("div", panel, {
@@ -294,10 +612,9 @@
 
     function letters(text) {
       return segmenter
-        ? Array.from(
-            segmenter.segment(String(text)),
-            function (part) { return part.segment; }
-          )
+        ? Array.from(segmenter.segment(String(text)), function (part) {
+            return part.segment;
+          })
         : Array.from(String(text));
     }
 
@@ -345,8 +662,7 @@
       terminal.textContent = lines.slice(-4).join("\n");
       title.textContent = message;
       caption.textContent = jokes[0].join("");
-      progressLabel.textContent =
-        "VIBE TRANSFER: 100% — PARTY MODE ENABLED";
+      progressLabel.textContent = "VIBE TRANSFER: 100% — PARTY MODE ENABLED";
       bar.style.transform = "scaleX(1)";
       grantAccess();
 
@@ -367,10 +683,9 @@
       const elapsed = time - began;
       const finished = elapsed >= bootTime + revealTime;
 
-      const glitch = (
+      const glitch =
         finished &&
-        (elapsed - bootTime - revealTime) % 5300 > 5110
-      );
+        (elapsed - bootTime - revealTime) % 5300 > 5110;
 
       title.style.transform =
         "translate(" + (glitch ? 3 : 0) + "px," +
@@ -381,7 +696,10 @@
         ? "-5px 0 #ff4d9d, 5px 0 #38e8ff"
         : "2px 0 #ff4d9d, -2px 0 #38e8ff";
 
-      if (time - lastTextUpdate < 45) return;
+      if (time - lastTextUpdate < 45) {
+        return;
+      }
+
       lastTextUpdate = time;
 
       const percent = Math.min(
@@ -404,8 +722,7 @@
         const visible = [];
 
         for (let i = 0; i < logChars.length; i++) {
-          const duration =
-            logChars[i].length * charTime + linePause;
+          const duration = logChars[i].length * charTime + linePause;
 
           if (remaining >= duration) {
             visible.push(lines[i]);
@@ -440,14 +757,11 @@
             (elapsed - bootTime) / revealTime * messageChars.length
           );
 
-          write(
-            title,
-            messageChars.map(function (char, index) {
-              return index < revealed || /\s/.test(char)
-                ? char
-                : noise[Math.floor(Math.random() * noise.length)];
-            }).join("")
-          );
+          write(title, messageChars.map(function (char, index) {
+            return index < revealed || /\s/.test(char)
+              ? char
+              : noise[Math.floor(Math.random() * noise.length)];
+          }).join(""));
         }
 
         if (finished) {
@@ -516,20 +830,30 @@
 
       stopAudio();
     } else {
+      // This call stays in the real click/tap handler: no await or timer first.
       tryMusic(true);
     }
   }
 
   function stop() {
     if (stopped) return;
-
     stopped = true;
 
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(introFrame);
+
+    meltAnimations.forEach(function (animation) {
+      try {
+        animation.cancel();
+      } catch (e) {}
+    });
+
+    restorePage();
     animateMessage = function () {};
 
     document.removeEventListener("DOMContentLoaded", start);
     document.removeEventListener("keydown", onKey);
+    window.removeEventListener("pagehide", stop);
 
     reportAudio(
       "stopped",
@@ -548,7 +872,7 @@
   }
 
   function onKey(event) {
-    // Validate only our handler; leave other page listeners untouched.
+    // Validate only our own handler; leave other page listeners untouched.
     if (!event || typeof event.key !== "string") {
       return;
     }
@@ -558,7 +882,7 @@
     }
   }
 
-  // Generate a four-bar music loop entirely in memory.
+  // Synthesise a four-bar dance loop entirely in memory.
   function musicBuffer(context) {
     const rate = 22050;
     const beat = 60 / settings.bpm;
@@ -571,7 +895,6 @@
     );
 
     const samples = buffer.getChannelData(0);
-
     const roots = [45, 41, 48, 43];
 
     const chords = [
@@ -583,9 +906,9 @@
 
     const pattern = [0, 1, 2, 1, 3, 2, 1, 2];
 
-    function hz(note) {
+    const hz = function (note) {
       return 440 * Math.pow(2, (note - 69) / 12);
-    }
+    };
 
     function mix(at, duration, wave) {
       const offset = Math.round(at * rate);
@@ -614,12 +937,8 @@
     for (let step = 0; step < 32; step++) {
       const at = step * beat / 2;
       const bar = Math.floor(step / 8);
+      const melody = hz(chords[bar][pattern[step % 8]]);
 
-      const melody = hz(
-        chords[bar][pattern[step % 8]]
-      );
-
-      // Melody.
       mix(at, beat * 0.44, function (t) {
         return 0.17 * (
           Math.sin(tau * melody * t) +
@@ -627,40 +946,27 @@
         ) * Math.exp(-9 * t);
       });
 
-      // Hi-hat.
       mix(at, 0.045, function (t) {
-        return 0.09 *
-          (Math.random() * 2 - 1) *
-          Math.exp(-75 * t);
+        return 0.09 * (Math.random() * 2 - 1) * Math.exp(-75 * t);
       });
 
       if (step % 2 === 0) {
         const bass = hz(roots[bar]);
 
-        // Bass.
         mix(at, beat * 0.8, function (t) {
-          return 0.28 *
-            Math.sin(tau * bass * t) *
-            Math.exp(-7 * t);
+          return 0.28 * Math.sin(tau * bass * t) * Math.exp(-7 * t);
         });
 
-        // Kick drum.
         mix(at, 0.25, function (t) {
           return 0.65 * Math.sin(
-            tau * (
-              48 * t +
-              2.7 * (1 - Math.exp(-40 * t))
-            )
+            tau * (48 * t + 2.7 * (1 - Math.exp(-40 * t)))
           ) * Math.exp(-18 * t);
         });
       }
 
-      // Snare.
       if (step % 8 === 2 || step % 8 === 6) {
         mix(at, 0.12, function (t) {
-          return 0.2 *
-            (Math.random() * 2 - 1) *
-            Math.exp(-25 * t);
+          return 0.2 * (Math.random() * 2 - 1) * Math.exp(-25 * t);
         });
       }
     }
@@ -679,18 +985,12 @@
   }
 
   function tryMusic(fromButton) {
-    const Audio = (
-      window.AudioContext ||
-      window.webkitAudioContext
-    );
+    const Audio = window.AudioContext || window.webkitAudioContext;
 
     if (stopped) return;
 
     if (!settings.music) {
-      reportAudio(
-        "disabled",
-        "Music is disabled in settings."
-      );
+      reportAudio("disabled", "Music is disabled in settings.");
       return;
     }
 
@@ -702,24 +1002,27 @@
       return;
     }
 
-    // Do not await closure: a manual attempt must remain in the click task.
+    // Replace any earlier attempt without awaiting its asynchronous close().
+    // The new context is created directly inside the user's click handler.
     stopAudio();
 
     audioReport.lastContextState = null;
     audioReport.lastCurrentTime = null;
     audioReport.sampleRate = null;
 
-    audioReport.hadPageInteractionAtAttempt =
-      navigator.userActivation
-        ? navigator.userActivation.hasBeenActive
-        : null;
+    audioReport.hadPageInteractionAtAttempt = navigator.userActivation
+      ? navigator.userActivation.hasBeenActive
+      : null;
 
     try {
+      // Let Safari choose its output sample rate.
       audio = new Audio();
       const context = audio;
 
       function observeState() {
-        if (stopped || audio !== context) return;
+        if (stopped || audio !== context) {
+          return;
+        }
 
         if (context.state === "running") {
           clearTimeout(audioDeadline);
@@ -751,33 +1054,27 @@
           : "Attempting autoplay. The music button remains available."
       );
 
-      // Resume directly from the click/tap before generating the buffer.
+      // Call resume synchronously, before generating the music buffer.
       const attempt = context.resume();
 
       if (attempt && attempt.then) {
-        attempt.then(
-          observeState,
-          function (error) {
-            if (stopped || audio !== context) return;
-
-            reportAudio(
-              "resume-error",
-              "AudioContext.resume() rejected.",
-              error
-            );
-
-            stopAudio();
+        attempt.then(observeState, function (error) {
+          if (stopped || audio !== context) {
+            return;
           }
-        );
+
+          reportAudio(
+            "resume-error",
+            "AudioContext.resume() rejected.",
+            error
+          );
+
+          stopAudio();
+        });
       }
 
       const gain = audio.createGain();
-
-      gain.gain.value = Math.max(
-        0,
-        Math.min(1, settings.volume)
-      );
-
+      gain.gain.value = Math.max(0, Math.min(1, settings.volume));
       gain.connect(audio.destination);
 
       source = audio.createBufferSource();
@@ -789,8 +1086,11 @@
       if (context.state === "running") {
         observeState();
       } else {
+        // A blocked autoplay attempt may leave resume() pending forever.
         audioDeadline = setTimeout(function () {
-          if (stopped || audio !== context) return;
+          if (stopped || audio !== context) {
+            return;
+          }
 
           if (context.state === "running") {
             observeState();
@@ -826,9 +1126,10 @@
       width: "100%",
       height: "100%",
       zIndex: "2147483647",
-      pointerEvents: "none",
+      pointerEvents: "auto",
       overflow: "hidden",
       userSelect: "none",
+      touchAction: "none",
       webkitUserSelect: "none",
       fontFamily: "system-ui, -apple-system, sans-serif",
       background: "transparent"
@@ -840,21 +1141,38 @@
       ? host.attachShadow({ mode: "open" })
       : host;
 
-    const layer = element("div", root, {});
+    const curtain = element("div", root, {
+      position: "absolute",
+      top: "0",
+      left: "0",
+      width: "100%",
+      height: "100%",
+      background: "#040a07",
+      opacity: "0",
+      pointerEvents: "none"
+    });
+
+    const scene = element("div", root, {
+      position: "absolute",
+      top: "0",
+      left: "0",
+      width: "100%",
+      height: "100%",
+      visibility: "hidden",
+      pointerEvents: "none",
+      background: "rgba(0,7,3,.22)"
+    });
+
+    const layer = element("div", scene, {});
     layer.setAttribute("aria-hidden", "true");
 
     const count = Math.min(
       settings.count,
-      Math.max(
-        18,
-        Math.round(innerWidth * innerHeight / 15000)
-      )
+      Math.max(18, Math.round(innerWidth * innerHeight / 15000))
     );
 
     const columns = Math.ceil(
-      Math.sqrt(
-        count * innerWidth / Math.max(1, innerHeight)
-      )
+      Math.sqrt(count * innerWidth / Math.max(1, innerHeight))
     );
 
     const rows = Math.ceil(count / columns);
@@ -865,26 +1183,15 @@
         position: "absolute",
         display: "block",
         lineHeight: "1",
-
-        left: (
-          (
-            i % columns +
-            0.25 +
-            Math.random() * 0.5
-          ) / columns * 100
-        ) + "%",
-
-        top: (
-          (
-            Math.floor(i / columns) +
-            0.3 +
-            Math.random() * 0.4
-          ) / rows * 100
-        ) + "%",
-
+        left:
+          ((i % columns + 0.25 + Math.random() * 0.5) /
+          columns * 100) + "%",
+        top:
+          ((Math.floor(i / columns) + 0.3 + Math.random() * 0.4) /
+          rows * 100) + "%",
         fontFamily:
-          '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
-
+          '"Apple Color Emoji", "Segoe UI Emoji", ' +
+          '"Noto Color Emoji", sans-serif',
         fontSize: (28 + Math.random() * 30) + "px",
         transform: "translate(-50%, -50%)",
         willChange: "transform"
@@ -898,16 +1205,14 @@
 
     const reducedMotion = !!(
       window.matchMedia &&
-      window.matchMedia(
-        "(prefers-reduced-motion: reduce)"
-      ).matches
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
     );
 
     if (settings.message) {
-      animateMessage = makeHackedMessage(root, reducedMotion);
+      animateMessage = makeHackedMessage(scene, reducedMotion);
     }
 
-    const controls = element("div", root, {
+    const controls = element("div", scene, {
       position: "absolute",
       left: "50%",
       bottom: "24px",
@@ -969,45 +1274,50 @@
     close.type = "button";
     close.title = "Close (Esc)";
     close.setAttribute("aria-label", "Stop emoji party");
-
     close.addEventListener("click", stop);
+
     document.addEventListener("keydown", onKey);
+    window.addEventListener("pagehide", stop, { once: true });
 
     function dance(time) {
       if (stopped) return;
 
-      const clock =
-        time / (60000 / settings.bpm) * Math.PI;
+      const clock = time / (60000 / settings.bpm) * Math.PI;
 
       dancers.forEach(function (dancer) {
         const sway = Math.sin(clock + dancer.phase);
         const hop = Math.abs(sway);
 
         dancer.node.style.transform =
-          "translate(-50%, -50%) translate3d(" +
-          (sway * 14) + "px," +
-          (-hop * 26) + "px,0) rotate(" +
-          (sway * 18) + "deg) scale(" +
-          (1 + hop * 0.08) + ")";
+          "translate(-50%, -50%) " +
+          "translate3d(" + (sway * 14) + "px," + (-hop * 26) + "px,0) " +
+          "rotate(" + (sway * 18) + "deg) " +
+          "scale(" + (1 + hop * 0.08) + ")";
       });
 
       animateMessage(time);
       frame = requestAnimationFrame(dance);
     }
 
-    if (!reducedMotion) {
-      frame = requestAnimationFrame(dance);
+    function revealParty() {
+      if (stopped || partyStarted) return;
+
+      partyStarted = true;
+      scene.style.visibility = "visible";
+      host.style.touchAction = "auto";
+
+      if (!reducedMotion) {
+        frame = requestAnimationFrame(dance);
+      }
+
+      tryMusic(false);
     }
 
-    tryMusic(false);
+    meltPage(curtain, reducedMotion, revealParty);
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener(
-      "DOMContentLoaded",
-      start,
-      { once: true }
-    );
+    document.addEventListener("DOMContentLoaded", start, { once: true });
   } else {
     start();
   }

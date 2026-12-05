@@ -1,14 +1,3 @@
-/* Emoji party v1.1: passive audio diagnostics.
-   No downloads, libraries, fonts or audio files.
-   No play button or gesture retry.
-
-   Diagnostics:
-     window.emojiParty.getAudioStatus()
-
-   Stop everything:
-     window.emojiParty.stop()
-*/
-
 (function () {
   "use strict";
 

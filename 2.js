@@ -28,7 +28,7 @@
     bpm: 124,
     volume: 0.18,
     music: true,
-    debug: true
+    debug: false
   };
 
   // Replace any previous instance.

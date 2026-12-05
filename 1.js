@@ -6,7 +6,7 @@ by RFE
   "use strict";
 
   const settings = {
-    message: "YOU'VE BEEN\nVIBE-HACKED.", // Replace with your message.
+    message: "YOU'VE BEEN\nHACKED.", // Replace with your message.
 
     punchlines: [
       "Your productivity has left the chat.",

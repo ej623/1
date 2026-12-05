@@ -13,11 +13,11 @@
   "use strict";
 
   const settings = {
-    message: "YOU'VE BEEN\nVIBE-HACKED.",
+    message: "YOU'VE BEEN\nHACKED.",
 
     punchlines: [
       "Your productivity has left the chat.",
-      "Your firewall has joined the dance floor.",
+      "Your mouse has joined the dance floor.",
       "Installing questionable dance moves...",
       "Your browser is a nightclub now.",
       "Recovery code: CTRL + ALT + DANCE."

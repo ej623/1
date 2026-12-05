@@ -1,17 +1,32 @@
+/* Emoji party v1.2
+   - Dancing Unicode emojis across the page
+   - Editable message
+   - Generated music: no external assets
+   - Initial autoplay attempt
+   - Play / Stop music button
+   - Close with × or Escape
+
+   Diagnostics:
+     window.emojiParty.getAudioStatus()
+
+   Stop everything:
+     window.emojiParty.stop()
+*/
+
 (function () {
   "use strict";
 
   const settings = {
-    message: "Grüße von Rene", // Plain text; \n creates a new line.
+    message: "a hello from rene", // Use \n for a new line.
     emojis: ["🕺", "💃", "🥳", "😎", "🎉", "🎶", "✨", "🔥"],
     count: 64,
     bpm: 124,
     volume: 0.18, // 0 (silent) to 1.
     music: true,
-    debug: true // Console diagnostics only. Set false to suppress messages.
+    debug: true // Set false to suppress console diagnostics.
   };
 
-  // Loading this script again replaces its previous instance.
+  // Replace any previous instance.
   if (
     window.emojiParty &&
     typeof window.emojiParty.stop === "function"
@@ -19,15 +34,14 @@
     window.emojiParty.stop();
   }
 
-  let host;
+  let host, musicButton, musicStatus;
   let frame = 0;
-  let audio;
-  let source;
+  let audio, source;
   let audioDeadline = 0;
   let stopped = false;
 
-  let audioReport = {
-    version: "1.1",
+  const audioReport = {
+    version: "1.2",
     phase: "not-attempted",
     reason: "Startup has not run yet.",
     lastContextState: null,
@@ -45,7 +59,6 @@
 
   window.emojiParty = api;
 
-  // Reading diagnostics never starts, resumes or otherwise changes audio.
   function getAudioStatus() {
     return Object.assign({}, audioReport, {
       contextOpen: !!audio,
@@ -73,15 +86,55 @@
       ? String(error.message || error)
       : null;
 
-    if (
-      settings.debug &&
-      window.console &&
-      window.console.info
-    ) {
-      window.console.info(
-        "[emojiParty v1.1]",
-        getAudioStatus()
-      );
+    updateMusicControls();
+
+    if (settings.debug && window.console && window.console.info) {
+      window.console.info("[emojiParty v1.2]", getAudioStatus());
+    }
+  }
+
+  function updateMusicControls() {
+    if (!musicButton) return;
+
+    const supported = !!(
+      window.AudioContext || window.webkitAudioContext
+    );
+
+    const playing = (
+      !!audio &&
+      audio.state === "running" &&
+      !!source
+    );
+
+    musicButton.disabled = !settings.music || !supported;
+    musicButton.textContent = playing
+      ? "■ Stop music"
+      : "▶ Play music";
+
+    musicButton.style.opacity = musicButton.disabled
+      ? "0.55"
+      : "1";
+
+    let text = "Click Play music to start sound.";
+
+    if (!settings.music) {
+      text = "Music is disabled.";
+    } else if (!supported) {
+      text = "Audio is unavailable in this browser.";
+    } else if (playing) {
+      text = "Music playing";
+    } else if (audioReport.phase === "starting") {
+      text = "Starting music…";
+    } else if (audioReport.phase === "music-stopped") {
+      text = "Music stopped";
+    } else if (audioReport.phase === "interrupted") {
+      text = "Audio paused. Click Play music to restart.";
+    } else if (audioReport.errorMessage) {
+      text = "Could not start audio. Click Play music to retry.";
+    }
+
+    if (musicStatus.textContent !== text) {
+      musicStatus.textContent = text;
     }
   }
 
@@ -116,6 +169,8 @@
       const context = audio;
       audio = null;
 
+      context.onstatechange = null;
+
       try {
         const closing = context.close();
 
@@ -126,6 +181,24 @@
         // Audio is optional.
       }
     }
+
+    updateMusicControls();
+  }
+
+  function toggleMusic() {
+    if (stopped) return;
+
+    if (audio && audio.state === "running") {
+      reportAudio(
+        "music-stopped",
+        "Music was stopped with its button."
+      );
+
+      stopAudio();
+    } else {
+      // Runs directly inside the real click/tap handler.
+      tryMusic(true);
+    }
   }
 
   function stop() {
@@ -134,16 +207,8 @@
     stopped = true;
 
     cancelAnimationFrame(frame);
-
-    document.removeEventListener(
-      "DOMContentLoaded",
-      start
-    );
-
-    document.removeEventListener(
-      "keydown",
-      onKey
-    );
+    document.removeEventListener("DOMContentLoaded", start);
+    document.removeEventListener("keydown", onKey);
 
     reportAudio(
       "stopped",
@@ -167,7 +232,7 @@
     }
   }
 
-  // Synthesise a four-bar dance loop entirely in memory.
+  // Generate a four-bar music loop entirely in memory.
   function musicBuffer(context) {
     const rate = 22050;
     const beat = 60 / settings.bpm;
@@ -230,23 +295,17 @@
 
       // Melody.
       mix(at, beat * 0.44, function (t) {
-        return (
-          0.17 *
-          (
-            Math.sin(tau * melody * t) +
-            0.25 * Math.sin(tau * melody * 2 * t)
-          ) *
-          Math.exp(-9 * t)
-        );
+        return 0.17 * (
+          Math.sin(tau * melody * t) +
+          0.25 * Math.sin(tau * melody * 2 * t)
+        ) * Math.exp(-9 * t);
       });
 
       // Hi-hat.
       mix(at, 0.045, function (t) {
-        return (
-          0.09 *
+        return 0.09 *
           (Math.random() * 2 - 1) *
-          Math.exp(-75 * t)
-        );
+          Math.exp(-75 * t);
       });
 
       if (step % 2 === 0) {
@@ -254,37 +313,28 @@
 
         // Bass.
         mix(at, beat * 0.8, function (t) {
-          return (
-            0.28 *
+          return 0.28 *
             Math.sin(tau * bass * t) *
-            Math.exp(-7 * t)
-          );
+            Math.exp(-7 * t);
         });
 
         // Kick drum.
         mix(at, 0.25, function (t) {
-          return (
-            0.65 *
-            Math.sin(
-              tau *
-              (
-                48 * t +
-                2.7 * (1 - Math.exp(-40 * t))
-              )
-            ) *
-            Math.exp(-18 * t)
-          );
+          return 0.65 * Math.sin(
+            tau * (
+              48 * t +
+              2.7 * (1 - Math.exp(-40 * t))
+            )
+          ) * Math.exp(-18 * t);
         });
       }
 
       // Snare.
       if (step % 8 === 2 || step % 8 === 6) {
         mix(at, 0.12, function (t) {
-          return (
-            0.2 *
+          return 0.2 *
             (Math.random() * 2 - 1) *
-            Math.exp(-25 * t)
-          );
+            Math.exp(-25 * t);
         });
       }
     }
@@ -293,10 +343,7 @@
     let peak = 1;
 
     for (let i = 0; i < samples.length; i++) {
-      peak = Math.max(
-        peak,
-        Math.abs(samples[i])
-      );
+      peak = Math.max(peak, Math.abs(samples[i]));
     }
 
     for (let i = 0; i < samples.length; i++) {
@@ -306,10 +353,11 @@
     return buffer;
   }
 
-  function tryMusic() {
-    const Audio =
+  function tryMusic(fromButton) {
+    const Audio = (
       window.AudioContext ||
-      window.webkitAudioContext;
+      window.webkitAudioContext
+    );
 
     if (stopped) return;
 
@@ -329,16 +377,79 @@
       return;
     }
 
+    // Close the previous attempt without awaiting close().
+    // A button-triggered replacement must stay in the click handler.
+    stopAudio();
+
+    audioReport.lastContextState = null;
+    audioReport.lastCurrentTime = null;
+    audioReport.sampleRate = null;
+
     audioReport.hadPageInteractionAtAttempt =
       navigator.userActivation
         ? navigator.userActivation.hasBeenActive
         : null;
 
     try {
-      // Let Safari choose its output sample rate.
+      // Let the browser choose its output sample rate.
       audio = new Audio();
-
       const context = audio;
+
+      function observeState() {
+        // Ignore callbacks from an older audio attempt.
+        if (stopped || audio !== context) return;
+
+        if (context.state === "running") {
+          clearTimeout(audioDeadline);
+
+          if (audioReport.phase !== "running") {
+            reportAudio(
+              "running",
+              "The context is running. Audibility still depends on mute and output settings."
+            );
+          } else {
+            updateMusicControls();
+          }
+        } else if (audioReport.phase === "running") {
+          reportAudio(
+            "interrupted",
+            "Audio was suspended or interrupted. Use Play music to restart."
+          );
+        } else {
+          updateMusicControls();
+        }
+      }
+
+      context.onstatechange = observeState;
+
+      reportAudio(
+        fromButton ? "starting" : "attempting",
+        fromButton
+          ? "Starting audio directly from the music button."
+          : "Attempting autoplay. The music button remains available."
+      );
+
+      // Call resume synchronously inside the click handler,
+      // before generating the music buffer.
+      const attempt = context.resume();
+
+      if (attempt && attempt.then) {
+        attempt.then(
+          observeState,
+          function (error) {
+            if (stopped || audio !== context) return;
+
+            reportAudio(
+              "resume-error",
+              "AudioContext.resume() rejected.",
+              error
+            );
+
+            stopAudio();
+          }
+        );
+      }
+
       const gain = audio.createGain();
 
       gain.gain.value = Math.max(
@@ -354,50 +465,25 @@
       source.connect(gain);
       source.start(0);
 
-      reportAudio(
-        "attempting",
-        "Trying autoplay once; interaction retries are disabled."
-      );
+      if (context.state === "running") {
+        observeState();
+      } else {
+        // Blocked autoplay can leave resume() pending indefinitely.
+        audioDeadline = setTimeout(function () {
+          if (stopped || audio !== context) return;
 
-      if (audio.state !== "running") {
-        const attempt = audio.resume();
-
-        if (attempt && attempt.catch) {
-          attempt.catch(function (error) {
-            // A rejection caused by our own cleanup must not
-            // replace the original diagnosis.
-            if (stopped || audio !== context) return;
-
+          if (context.state === "running") {
+            observeState();
+          } else {
             reportAudio(
-              "resume-error",
-              "AudioContext.resume() rejected.",
-              error
+              "gave-up",
+              "Audio did not start. Use Play music to try again."
             );
 
             stopAudio();
-          });
-        }
+          }
+        }, fromButton ? 3000 : 1000);
       }
-
-      // Some browsers leave resume() pending when autoplay is blocked.
-      // Give up quietly. No play button and no click/touch retry listeners.
-      audioDeadline = setTimeout(function () {
-        if (stopped || audio !== context) return;
-
-        if (audio.state === "running") {
-          reportAudio(
-            "running",
-            "The context is running. Audibility still depends on mute and output settings."
-          );
-        } else {
-          reportAudio(
-            "gave-up",
-            "The context did not run within 1000 ms. Autoplay may be blocked or the context may be interrupted."
-          );
-
-          stopAudio();
-        }
-      }, 1000);
     } catch (e) {
       reportAudio(
         "setup-error",
@@ -412,24 +498,20 @@
   function start() {
     if (stopped) return;
 
-    host = element(
-      "div",
-      document.documentElement,
-      {
-        all: "initial",
-        position: "fixed",
-        top: "0",
-        left: "0",
-        width: "100%",
-        height: "100%",
-        zIndex: "2147483647",
-        pointerEvents: "none",
-        overflow: "hidden",
-        userSelect: "none",
-        webkitUserSelect: "none",
-        fontFamily: "system-ui, -apple-system, sans-serif"
-      }
-    );
+    host = element("div", document.documentElement, {
+      all: "initial",
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "100%",
+      height: "100%",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      overflow: "hidden",
+      userSelect: "none",
+      webkitUserSelect: "none",
+      fontFamily: "system-ui, -apple-system, sans-serif"
+    });
 
     host.setAttribute("data-emoji-party", "");
 
@@ -459,39 +541,34 @@
     const dancers = [];
 
     for (let i = 0; i < count; i++) {
-      const node = element(
-        "span",
-        layer,
-        {
-          position: "absolute",
-          display: "block",
-          lineHeight: "1",
+      const node = element("span", layer, {
+        position: "absolute",
+        display: "block",
+        lineHeight: "1",
 
-          left: (
-            (
-              i % columns +
-              0.25 +
-              Math.random() * 0.5
-            ) / columns * 100
-          ) + "%",
+        left: (
+          (
+            i % columns +
+            0.25 +
+            Math.random() * 0.5
+          ) / columns * 100
+        ) + "%",
 
-          top: (
-            (
-              Math.floor(i / columns) +
-              0.3 +
-              Math.random() * 0.4
-            ) / rows * 100
-          ) + "%",
+        top: (
+          (
+            Math.floor(i / columns) +
+            0.3 +
+            Math.random() * 0.4
+          ) / rows * 100
+        ) + "%",
 
-          fontFamily:
-            '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
+        fontFamily:
+          '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
 
-          fontSize: (28 + Math.random() * 30) + "px",
-          transform: "translate(-50%, -50%)",
-          willChange: "transform"
-        },
-        settings.emojis[i % settings.emojis.length]
-      );
+        fontSize: (28 + Math.random() * 30) + "px",
+        transform: "translate(-50%, -50%)",
+        willChange: "transform"
+      }, settings.emojis[i % settings.emojis.length]);
 
       dancers.push({
         node: node,
@@ -500,55 +577,87 @@
     }
 
     if (settings.message) {
-      element(
-        "div",
-        root,
-        {
-          position: "absolute",
-          left: "50%",
-          top: "50%",
-          transform: "translate(-50%, -50%)",
-          boxSizing: "border-box",
-          width: "86%",
-          maxWidth: "900px",
-          padding: "24px",
-          color: "white",
-          background: "rgba(12, 14, 25, 0.88)",
-          borderRadius: "18px",
-          fontSize: "clamp(22px, 5vw, 64px)",
-          fontWeight: "800",
-          lineHeight: "1.15",
-          textAlign: "center",
-          whiteSpace: "pre-wrap",
-          overflowWrap: "anywhere",
-          maxHeight: "75%",
-          overflow: "hidden",
-          boxShadow: "0 12px 50px rgba(0,0,0,.25)"
-        },
-        settings.message
-      );
+      element("div", root, {
+        position: "absolute",
+        left: "50%",
+        top: "50%",
+        transform: "translate(-50%, -50%)",
+        boxSizing: "border-box",
+        width: "86%",
+        maxWidth: "900px",
+        padding: "24px",
+        color: "white",
+        background: "rgba(12, 14, 25, 0.88)",
+        borderRadius: "18px",
+        fontSize: "clamp(22px, 5vw, 64px)",
+        fontWeight: "800",
+        lineHeight: "1.15",
+        textAlign: "center",
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+        maxHeight: "75%",
+        overflow: "hidden",
+        boxShadow: "0 12px 50px rgba(0,0,0,.25)"
+      }, settings.message);
     }
 
-    const close = element(
-      "button",
-      root,
-      {
-        position: "absolute",
-        right: "12px",
-        top: "12px",
-        width: "44px",
-        height: "44px",
-        pointerEvents: "auto",
-        cursor: "pointer",
-        background: "rgba(12,14,25,.88)",
-        color: "white",
-        border: "1px solid rgba(255,255,255,.4)",
-        borderRadius: "50%",
-        font: "28px/1 system-ui, sans-serif",
-        padding: "0"
-      },
-      "×"
-    );
+    // Music controls.
+    const controls = element("div", root, {
+      position: "absolute",
+      left: "50%",
+      bottom: "24px",
+      transform: "translateX(-50%)",
+      textAlign: "center",
+      boxSizing: "border-box",
+      maxWidth: "90%",
+      padding: "12px 18px",
+      background: "rgba(12,14,25,.92)",
+      borderRadius: "14px",
+      color: "white",
+      boxShadow: "0 6px 24px rgba(0,0,0,.25)"
+    });
+
+    musicButton = element("button", controls, {
+      pointerEvents: "auto",
+      cursor: "pointer",
+      minHeight: "44px",
+      padding: "12px 22px",
+      background: "white",
+      color: "#151725",
+      border: "0",
+      borderRadius: "9px",
+      font: "700 16px/1.2 system-ui, sans-serif"
+    }, "▶ Play music");
+
+    musicButton.type = "button";
+    musicButton.addEventListener("click", toggleMusic);
+
+    musicStatus = element("div", controls, {
+      marginTop: "8px",
+      font: "13px/1.4 system-ui, sans-serif"
+    }, "Click Play music to start sound.");
+
+    musicStatus.setAttribute("role", "status");
+    musicStatus.setAttribute("aria-live", "polite");
+
+    updateMusicControls();
+
+    // Close everything.
+    const close = element("button", root, {
+      position: "absolute",
+      right: "12px",
+      top: "12px",
+      width: "44px",
+      height: "44px",
+      pointerEvents: "auto",
+      cursor: "pointer",
+      background: "rgba(12,14,25,.88)",
+      color: "white",
+      border: "1px solid rgba(255,255,255,.4)",
+      borderRadius: "50%",
+      font: "28px/1 system-ui, sans-serif",
+      padding: "0"
+    }, "×");
 
     close.type = "button";
     close.title = "Close (Esc)";
@@ -578,7 +687,7 @@
       frame = requestAnimationFrame(dance);
     }
 
-    // Respect the visitor's reduced-motion preference.
+    // Respect reduced-motion preferences.
     if (
       !window.matchMedia ||
       !window.matchMedia(
@@ -588,7 +697,8 @@
       frame = requestAnimationFrame(dance);
     }
 
-    tryMusic();
+    // Try autoplay once; the button remains available if blocked.
+    tryMusic(false);
   }
 
   if (document.readyState === "loading") {
